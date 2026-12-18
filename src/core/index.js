@@ -5,6 +5,7 @@ export {
   getAdminAuthResult,
   getProvidedToken,
   getPublicAuthResult,
+  safeEqual,
 } from "./Auth.js";
 export { ConfigManager } from "./ConfigManager.js";
 export { DashboardService } from "./DashboardService.js";

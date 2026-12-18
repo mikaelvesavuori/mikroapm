@@ -27,18 +27,26 @@ const adminRateLimiter = createAuthRateLimiter();
  * @param {ExecutionContext} ctx
  */
 export async function handleScheduled(_event, env, ctx) {
-  const storage = new KVStorage(env.UPTIME_KV);
-  const configManager = ConfigManager.create(storage, env);
-  const alertService = new AlertService(configManager);
-  const healthCheckService = new HealthCheckService(storage, configManager, alertService);
+  try {
+    const storage = new KVStorage(env.UPTIME_KV);
+    const configManager = ConfigManager.create(storage, env);
+    const alertService = new AlertService(configManager);
+    const healthCheckService = new HealthCheckService(storage, configManager, alertService);
 
-  const sites = await configManager.getSites();
+    const sites = await configManager.getSites();
 
-  await healthCheckService.runChecks(sites);
+    await healthCheckService.runChecks(sites);
 
-  // Update daily summaries asynchronously (if enabled)
-  if (configManager.getEnableSummaryWrites()) {
-    ctx.waitUntil(healthCheckService.updateDailySummaries(sites));
+    // Update daily summaries asynchronously (if enabled)
+    if (configManager.getEnableSummaryWrites()) {
+      ctx.waitUntil(
+        healthCheckService
+          .updateDailySummaries(sites)
+          .catch((error) => console.error("Failed to update daily summaries:", error)),
+      );
+    }
+  } catch (error) {
+    console.error("Scheduled health check failed:", error);
   }
 }
 
@@ -49,6 +57,15 @@ export async function handleScheduled(_event, env, ctx) {
  * @returns {Response}
  */
 export async function handleFetch(request, env) {
+  try {
+    return await handleFetchRequest(request, env);
+  } catch (error) {
+    console.error("Request failed:", error);
+    return json({ error: "Internal server error" }, 500);
+  }
+}
+
+async function handleFetchRequest(request, env) {
   const storage = new KVStorage(env.UPTIME_KV);
   const configManager = ConfigManager.create(storage, env);
   const dashboardService = new DashboardService(storage);
@@ -56,9 +73,7 @@ export async function handleFetch(request, env) {
   const url = new URL(request.url);
 
   if (url.pathname === "/admin") {
-    return new Response(getAdminHTML(), {
-      headers: { "Content-Type": "text/html" },
-    });
+    return html(getAdminHTML());
   }
 
   if (url.pathname === "/openapi.json") {
@@ -75,7 +90,8 @@ export async function handleFetch(request, env) {
       const sites = await configManager.getSites();
       return json(await dashboardService.getStatusData(sites));
     } catch (error) {
-      return json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return json({ error: "Internal server error" }, 500);
     }
   }
 
@@ -92,7 +108,8 @@ export async function handleFetch(request, env) {
       if (!site) return siteNotConfigured(domain);
       return json(await dashboardService.getCurrentStatus(domain));
     } catch (error) {
-      return json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return json({ error: "Internal server error" }, 500);
     }
   }
 
@@ -104,7 +121,12 @@ export async function handleFetch(request, env) {
     if (!auth.ok) return adminJsonResponse(auth);
 
     const domain = decodeURIComponent(url.pathname.split("/api/uptime/")[1]);
-    const days = parseInt(url.searchParams.get("days") || "30", 10);
+    const days = clampInteger(
+      Number.parseInt(url.searchParams.get("days") || "30", 10),
+      1,
+      365,
+      30,
+    );
 
     try {
       const site = await getConfiguredSite(configManager, domain);
@@ -112,7 +134,8 @@ export async function handleFetch(request, env) {
       const data = await dashboardService.getUptimeData(domain, days);
       return json(data);
     } catch (error) {
-      return json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return json({ error: "Internal server error" }, 500);
     }
   }
 
@@ -124,8 +147,12 @@ export async function handleFetch(request, env) {
     if (!auth.ok) return adminJsonResponse(auth);
 
     const pathParts = url.pathname.split("/");
-    const domain = decodeURIComponent(pathParts[3]);
-    const date = pathParts[4];
+    const domain = decodeURIComponent(pathParts[3] || "");
+    const date = pathParts[4] || "";
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return json({ error: "date must be in YYYY-MM-DD format" }, 400);
+    }
 
     try {
       const site = await getConfiguredSite(configManager, domain);
@@ -133,7 +160,8 @@ export async function handleFetch(request, env) {
       const data = await dashboardService.getDayFailures(domain, date);
       return json(data);
     } catch (error) {
-      return json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return json({ error: "Internal server error" }, 500);
     }
   }
 
@@ -149,20 +177,28 @@ export async function handleFetch(request, env) {
         const sites = await configManager.getSites();
         return json(sites);
       } catch (error) {
-        return json({ error: error.message }, 500);
+        console.error("Request failed:", error);
+        return json({ error: "Internal server error" }, 500);
       }
     }
 
     if (request.method === "POST") {
+      let sites;
       try {
-        const sites = await request.json();
+        sites = await request.json();
+      } catch {
+        return json({ error: "Request body must be valid JSON" }, 400);
+      }
+
+      try {
         await configManager.setSites(sites);
         return json({ success: true });
       } catch (error) {
         if (error instanceof ValidationError) {
           return json({ error: error.message, details: error.details }, 400);
         }
-        return json({ error: error.message }, 500);
+        console.error("Request failed:", error);
+        return json({ error: "Internal server error" }, 500);
       }
     }
   }
@@ -183,7 +219,8 @@ export async function handleFetch(request, env) {
       }
       return json({ success: true, checked: sites.length });
     } catch (error) {
-      return json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return json({ error: "Internal server error" }, 500);
     }
   }
 
@@ -198,9 +235,7 @@ export async function handleFetch(request, env) {
 
   // HTML dashboard (catch-all for any non-API path)
   // This allows URLs like /mikaelvesavuori.se?days=7 to work for bookmarking
-  return new Response(getDashboardHTML(), {
-    headers: { "Content-Type": "text/html" },
-  });
+  return html(getDashboardHTML());
 }
 
 // Default export for Cloudflare Workers
@@ -214,11 +249,29 @@ export default {
   },
 };
 
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+};
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...SECURITY_HEADERS },
   });
+}
+
+function html(content) {
+  return new Response(content, {
+    headers: { "Content-Type": "text/html; charset=utf-8", ...SECURITY_HEADERS },
+  });
+}
+
+function clampInteger(value, min, max, fallback) {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
 }
 
 async function getConfiguredSite(configManager, domain) {

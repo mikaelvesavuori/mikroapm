@@ -42,6 +42,7 @@ const PUBLIC_ASSET_TYPES = {
  * @param {string} [options.dbPath='./data/mikroapm'] - Path to PikoDB database directory
  * @param {Object} [options.env={}] - Environment variables (for secrets like BREVO_API_KEY)
  * @param {Object} [options.storage] - Optional storage instance to reuse (for sharing between app and scheduler)
+ * @param {Object} [options.configManager] - Optional pre-built config manager to share between app and scheduler
  * @returns {Hono} Configured Hono app
  */
 export function createHonoApp(options = {}) {
@@ -50,14 +51,15 @@ export function createHonoApp(options = {}) {
     dbPath = "./data/mikroapm",
     env = {},
     storage: providedStorage,
+    configManager: providedConfigManager,
   } = options;
 
   const app = new Hono();
   const adminRateLimiter = createAuthRateLimiter();
 
   const storage = providedStorage || new PikoDBStorage(dbPath);
-  const raw = readFileSync(configPath, "utf-8");
-  const configManager = ConfigManager.create(storage, env, JSON.parse(raw));
+  const configManager =
+    providedConfigManager || ConfigManager.create(storage, env, readConfigFile(configPath));
   const alertService = new AlertService(configManager);
   const healthCheckService = new HealthCheckService(
     storage,
@@ -67,7 +69,11 @@ export function createHonoApp(options = {}) {
   );
   const dashboardService = new DashboardService(storage);
 
-  app.use(async (_c, next) => {
+  app.use(async (c, next) => {
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("X-Frame-Options", "DENY");
+    c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     await storage.init();
     await next();
   });
@@ -102,7 +108,8 @@ export function createHonoApp(options = {}) {
       const sites = await configManager.getSites();
       return c.json(await dashboardService.getStatusData(sites));
     } catch (error) {
-      return c.json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return c.json({ error: "Internal server error" }, 500);
     }
   });
 
@@ -117,7 +124,8 @@ export function createHonoApp(options = {}) {
       if (!site) return siteNotConfigured(c, domain);
       return c.json(await dashboardService.getCurrentStatus(domain));
     } catch (error) {
-      return c.json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return c.json({ error: "Internal server error" }, 500);
     }
   });
 
@@ -126,7 +134,7 @@ export function createHonoApp(options = {}) {
     if (auth) return auth;
 
     const domain = decodeURIComponent(c.req.param("domain"));
-    const days = parseInt(c.req.query("days") || "30", 10);
+    const days = clampInteger(Number.parseInt(c.req.query("days") || "30", 10), 1, 365, 30);
 
     try {
       const site = await getConfiguredSite(configManager, domain);
@@ -134,7 +142,8 @@ export function createHonoApp(options = {}) {
       const data = await dashboardService.getUptimeData(domain, days);
       return c.json(data);
     } catch (error) {
-      return c.json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return c.json({ error: "Internal server error" }, 500);
     }
   });
 
@@ -145,13 +154,18 @@ export function createHonoApp(options = {}) {
     const domain = decodeURIComponent(c.req.param("domain"));
     const date = c.req.param("date");
 
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return c.json({ error: "date must be in YYYY-MM-DD format" }, 400);
+    }
+
     try {
       const site = await getConfiguredSite(configManager, domain);
       if (!site) return siteNotConfigured(c, domain);
       const data = await dashboardService.getDayFailures(domain, date);
       return c.json(data);
     } catch (error) {
-      return c.json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return c.json({ error: "Internal server error" }, 500);
     }
   });
 
@@ -163,7 +177,8 @@ export function createHonoApp(options = {}) {
       const sites = await configManager.getSites();
       return c.json(sites);
     } catch (error) {
-      return c.json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return c.json({ error: "Internal server error" }, 500);
     }
   });
 
@@ -171,15 +186,22 @@ export function createHonoApp(options = {}) {
     const auth = requireAdmin(c, configManager, adminRateLimiter);
     if (auth) return auth;
 
+    let sites;
     try {
-      const sites = await c.req.json();
+      sites = await c.req.json();
+    } catch {
+      return c.json({ error: "Request body must be valid JSON" }, 400);
+    }
+
+    try {
       await configManager.setSites(sites);
       return c.json({ success: true });
     } catch (error) {
       if (error instanceof ValidationError) {
         return c.json({ error: error.message, details: error.details }, 400);
       }
-      return c.json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return c.json({ error: "Internal server error" }, 500);
     }
   });
 
@@ -195,7 +217,8 @@ export function createHonoApp(options = {}) {
       }
       return c.json({ success: true, checked: sites.length });
     } catch (error) {
-      return c.json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return c.json({ error: "Internal server error" }, 500);
     }
   });
 
@@ -207,7 +230,8 @@ export function createHonoApp(options = {}) {
       await storage.cleanup();
       return c.json({ success: true });
     } catch (error) {
-      return c.json({ error: error.message }, 500);
+      console.error("Request failed:", error);
+      return c.json({ error: "Internal server error" }, 500);
     }
   });
 
@@ -233,11 +257,12 @@ export function createHonoApp(options = {}) {
 export function startServer(options = {}) {
   const { port = 3000, enableScheduler = true, checkIntervalMinutes, ...rest } = options;
 
-  // Create storage once and share it between app and scheduler
+  // Create storage and config once and share them between the app and the scheduler
   const { configPath = "./mikroapm.config.json", dbPath = "./data/mikroapm", env = {} } = rest;
   const storage = new PikoDBStorage(dbPath);
+  const configManager = ConfigManager.create(storage, env, readConfigFile(configPath));
 
-  const app = createHonoApp({ ...rest, storage });
+  const app = createHonoApp({ ...rest, storage, configManager });
 
   serve({
     fetch: app.fetch,
@@ -248,8 +273,6 @@ export function startServer(options = {}) {
 
   // Start built-in scheduler if enabled
   if (enableScheduler) {
-    const raw = readFileSync(configPath, "utf-8");
-    const configManager = ConfigManager.create(storage, env, JSON.parse(raw));
     const alertService = new AlertService(configManager);
     const healthCheckService = new HealthCheckService(
       storage,
@@ -264,13 +287,17 @@ export function startServer(options = {}) {
 
     // Run immediately on startup
     (async () => {
-      await storage.init();
-      const sites = await configManager.getSites();
-      await healthCheckService.runChecks(sites);
-      if (configManager.getEnableSummaryWrites()) {
-        await healthCheckService.updateDailySummaries(sites);
+      try {
+        await storage.init();
+        const sites = await configManager.getSites();
+        await healthCheckService.runChecks(sites);
+        if (configManager.getEnableSummaryWrites()) {
+          await healthCheckService.updateDailySummaries(sites);
+        }
+        console.log(`Initial health check completed for ${sites.length} site(s)`);
+      } catch (error) {
+        console.error("Initial health check failed:", error);
       }
-      console.log(`Initial health check completed for ${sites.length} site(s)`);
     })();
 
     // Then run on interval
@@ -291,6 +318,20 @@ export function startServer(options = {}) {
 }
 
 export default { createHonoApp, startServer };
+
+function readConfigFile(configPath) {
+  try {
+    return JSON.parse(readFileSync(configPath, "utf-8"));
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Unable to load MikroAPM config at ${configPath}: ${reason}`);
+  }
+}
+
+function clampInteger(value, min, max, fallback) {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
 
 function requireAdmin(c, configManager, rateLimiter) {
   const result = getAdminAuthResult(c.req.raw, configManager.getAdminToken(), {

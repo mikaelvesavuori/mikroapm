@@ -21,7 +21,7 @@ const buildTargets = {
     entryPoints: ["src/server.js"],
     outfile: "dist/server.js",
     platform: "node",
-    target: "node25",
+    target: "node26",
   },
   workers: {
     ...sharedConfig,

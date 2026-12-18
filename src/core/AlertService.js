@@ -1,3 +1,5 @@
+import { escapeHtml } from "./escapeHtml.js";
+
 /**
  * Alert service for sending notifications
  */
@@ -60,6 +62,7 @@ export class AlertService {
         method: "POST",
         headers,
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10_000),
       });
 
       if (!response.ok) {
@@ -106,6 +109,7 @@ export class AlertService {
           "api-key": brevoKey,
         },
         body: JSON.stringify(emailData),
+        signal: AbortSignal.timeout(10_000),
       });
 
       if (!response.ok) {
@@ -125,13 +129,13 @@ export class AlertService {
             <h1 style="color: #cc0000; margin-top: 0;">⚠️ Site Down Alert</h1>
 
             <div style="background: #fff3f3; padding: 20px; border-left: 4px solid #cc0000; border-radius: 4px; margin: 20px 0;">
-              <h2 style="margin-top: 0; color: #333;">${domain}</h2>
-              <p><strong>URL:</strong> ${site.url}</p>
-              <p><strong>Status:</strong> ${failureData.status || "Connection Failed"}</p>
-              <p><strong>Error:</strong> ${failureData.message}</p>
-              <p><strong>Response Time:</strong> ${failureData.duration}ms</p>
-              <p><strong>Consecutive Failures:</strong> ${consecutiveFailures}</p>
-              <p><strong>Time:</strong> ${new Date().toLocaleString()}</p>
+              <h2 style="margin-top: 0; color: #333;">${escapeHtml(domain)}</h2>
+              <p><strong>URL:</strong> ${escapeHtml(site.url)}</p>
+              <p><strong>Status:</strong> ${escapeHtml(failureData.status || "Connection Failed")}</p>
+              <p><strong>Error:</strong> ${escapeHtml(failureData.message)}</p>
+              <p><strong>Response Time:</strong> ${escapeHtml(failureData.duration)}ms</p>
+              <p><strong>Consecutive Failures:</strong> ${escapeHtml(consecutiveFailures)}</p>
+              <p><strong>Time:</strong> ${escapeHtml(new Date().toLocaleString())}</p>
             </div>
 
             <p style="color: #666;">This alert was triggered after ${consecutiveFailures} consecutive failed health checks.</p>

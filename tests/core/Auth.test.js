@@ -3,6 +3,7 @@ import {
   createAuthRateLimiter,
   getAdminAuthResult,
   getPublicAuthResult,
+  safeEqual,
 } from "../../src/core/Auth.js";
 
 describe("Auth", () => {
@@ -77,5 +78,35 @@ describe("Auth", () => {
       headers: { "x-mikroapm-public-password": "public-secret" },
     });
     expect(getPublicAuthResult(authorizedRequest, "public-secret")).toEqual({ ok: true });
+  });
+
+  it("should compare strings in constant-time semantics", () => {
+    expect(safeEqual("secret", "secret")).toBe(true);
+    expect(safeEqual("secret", "Secret")).toBe(false);
+    expect(safeEqual("secret", "secre")).toBe(false);
+    expect(safeEqual("secret", "secret-longer")).toBe(false);
+    expect(safeEqual("", "")).toBe(true);
+    expect(safeEqual(undefined, "secret")).toBe(false);
+  });
+
+  it("should bound the rate limiter map by evicting the oldest entries", () => {
+    const rateLimiter = createAuthRateLimiter({
+      maxAttempts: 2,
+      windowMs: 60_000,
+      lockoutMs: 300_000,
+      maxEntries: 5,
+    });
+    const now = 1_000;
+
+    rateLimiter.recordFailure("victim", now);
+    expect(rateLimiter.recordFailure("victim", now)).toBeTypeOf("number"); // locked out
+
+    // Push enough other clients through the limiter to evict the locked entry
+    for (let index = 0; index < 10; index++) {
+      rateLimiter.recordFailure(`client-${index}`, now + index + 1);
+    }
+
+    // The victim entry was evicted, so its failure count starts over
+    expect(rateLimiter.recordFailure("victim", now + 100)).toBeNull();
   });
 });

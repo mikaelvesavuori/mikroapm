@@ -1,9 +1,11 @@
+import packageJson from "../../package.json" with { type: "json" };
+
 export function getOpenApiDocument() {
   return {
     openapi: "3.1.0",
     info: {
       title: "MikroAPM API",
-      version: "1.1.0",
+      version: packageJson.version,
       description: "Public status and protected administration API for MikroAPM.",
     },
     paths: {

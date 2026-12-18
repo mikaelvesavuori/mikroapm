@@ -29,7 +29,7 @@ export class DashboardService {
 
     let overallUptime = "N/A";
     if (totalChecks > 0) {
-      const uptimeValue = ((totalChecks - totalFailures) / totalChecks) * 100;
+      const uptimeValue = (Math.max(0, totalChecks - totalFailures) / totalChecks) * 100;
       // Show no decimals for 0% and 100%, otherwise show 2 decimals
       if (uptimeValue === 0 || uptimeValue === 100) {
         overallUptime = uptimeValue.toFixed(0);

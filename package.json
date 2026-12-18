@@ -1,7 +1,7 @@
 {
   "name": "mikroapm",
   "description": "Self-hosted uptime monitoring with health checks, alerts, and a public status dashboard.",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "Mikael Vesavuori",
   "license": "MIT",
   "keywords": [
@@ -44,7 +44,7 @@
     "wrangler.example.toml"
   ],
   "engines": {
-    "node": ">=25.0.0"
+    "node": ">=26.0.0"
   },
   "scripts": {
     "start": "npm run dev",
@@ -85,7 +85,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.4.15",
     "@hono/node-server": "1",
-    "@types/node": "25",
+    "@types/node": "26",
     "@vitest/coverage-v8": "4",
     "esbuild": "latest",
     "husky": "9.1.7",

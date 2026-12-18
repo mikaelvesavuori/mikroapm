@@ -733,6 +733,37 @@ export function getDashboardHTML() {
     let currentTimezone = 'local';
     let publicPassword = sessionStorage.getItem('mikroapmPublicPassword') || '';
 
+    function esc(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // Delegated interactions so no inline handlers are needed
+    result.addEventListener('click', (event) => {
+      const row = event.target.closest('a[data-domain]');
+      if (row) {
+        event.preventDefault();
+        loadSiteDetail(row.dataset.domain);
+        return;
+      }
+      const bar = event.target.closest('.day-bar[data-date]');
+      if (bar) {
+        loadDayFailures(bar.dataset.date);
+      }
+    });
+    result.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const bar = event.target.closest('.day-bar[data-date]');
+      if (bar) {
+        event.preventDefault();
+        loadDayFailures(bar.dataset.date);
+      }
+    });
+
     function initTheme() {
       const savedTheme = localStorage.getItem('theme');
       const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -774,7 +805,7 @@ export function getDashboardHTML() {
       result.innerHTML = \`
         <div class="card unlock-card">
           <h2>Public status locked</h2>
-          <p>\${message}</p>
+          <p>\${esc(message)}</p>
           <div class="unlock-form">
             <input id="public-password" type="password" placeholder="Enter password" autocomplete="current-password" onkeydown="if (event.key === 'Enter') unlockPublicStatus()">
             <button onclick="unlockPublicStatus()" type="button">Unlock</button>
@@ -836,7 +867,7 @@ export function getDashboardHTML() {
         if (!response.ok) throw new Error(data.error || 'Failed to load status');
         renderStatusPage(data);
       } catch (error) {
-        result.innerHTML = \`<div class="card" style="color: var(--color-error);">Error: \${error.message}</div>\`;
+        result.innerHTML = \`<div class="card" style="color: var(--color-error);">Error: \${esc(error.message)}</div>\`;
       }
     }
 
@@ -867,13 +898,13 @@ export function getDashboardHTML() {
           : 'No checks yet';
 
         return \`
-          <a class="site-row" href="/\${encodeURIComponent(site.domain)}" onclick="openDomain('\${site.domain}', event)">
+          <a class="site-row" href="/\${encodeURIComponent(site.domain)}" data-domain="\${esc(site.domain)}">
             <div>
-              <div class="site-name">\${site.name || site.domain}</div>
-              <div class="site-meta">\${site.url}</div>
-              <div class="site-meta">\${current.message || 'No status message'} · \${checkedAt}</div>
+              <div class="site-name">\${esc(site.name || site.domain)}</div>
+              <div class="site-meta">\${esc(site.url)}</div>
+              <div class="site-meta">\${esc(current.message || 'No status message')} · \${esc(checkedAt)}</div>
             </div>
-            <span class="\${badgeClass}">\${label}</span>
+            <span class="\${badgeClass}">\${esc(label)}</span>
           </a>
         \`;
       }).join('');
@@ -882,16 +913,11 @@ export function getDashboardHTML() {
         <div class="card list-card">
           <div class="section-header">
             <h3>Public Status</h3>
-            <div class="section-hint">\${new Date(data.generatedAt).toLocaleString()}</div>
+            <div class="section-hint">\${esc(new Date(data.generatedAt).toLocaleString())}</div>
           </div>
           <div class="site-list">\${rows}</div>
         </div>
       \`;
-    }
-
-    function openDomain(domain, event) {
-      event?.preventDefault();
-      loadSiteDetail(domain);
     }
 
     function showOverview(event) {
@@ -953,7 +979,7 @@ export function getDashboardHTML() {
       result.innerHTML = '<div class="card loading">Loading data...</div>';
 
       try {
-        const response = await publicFetch(\`/api/uptime/\${encodeURIComponent(domain)}?days=\${currentDays}\`);
+        const response = await publicFetch(\`/api/uptime/\${encodeURIComponent(domain)}?days=\${encodeURIComponent(currentDays)}\`);
         const data = await response.json();
         if (handlePublicAuthError(response, data)) return;
         if (!response.ok) {
@@ -963,7 +989,7 @@ export function getDashboardHTML() {
         currentData = data;
         renderUptimeData(data);
       } catch (error) {
-        result.innerHTML = \`<div class="card" style="color: var(--color-error);">Error: \${error.message}</div>\`;
+        result.innerHTML = \`<div class="card" style="color: var(--color-error);">Error: \${esc(error.message)}</div>\`;
       }
     }
 
@@ -975,7 +1001,7 @@ export function getDashboardHTML() {
       result.innerHTML = \`
         <div class="card notice-card">
           <h2>Site is not monitored</h2>
-          <p>\${data?.error || domain + ' is not configured in this MikroAPM instance.'}</p>
+          <p>\${esc(data?.error || domain + ' is not configured in this MikroAPM instance.')}</p>
         </div>
       \`;
     }
@@ -1037,12 +1063,11 @@ export function getDashboardHTML() {
 
         chartHtml += \`
           <div class="\${barClass}" style="height: \${height}%"
-               onclick="loadDayFailures('\${day.date}')"
-               data-date="\${day.date}">
+               data-date="\${esc(day.date)}" role="button" tabindex="0">
             <div class="day-bar-tooltip">
-              \${day.date}<br/>
-              \${day.uptime}<br/>
-              \${day.failures} failures
+              \${esc(day.date)}<br/>
+              \${esc(day.uptime)}<br/>
+              \${esc(day.failures)} failures
             </div>
           </div>
         \`;
@@ -1051,17 +1076,17 @@ export function getDashboardHTML() {
 
       const html = \`
         <div class="\${cardClass}">
-          <h2>\${data.domain} \${badges}</h2>
-          <div class="uptime">\${data.uptime}</div>
-          <div class="period">\${data.period}</div>
-          <div class="period">\${currentStatus.message || 'No current check result'}\${currentStatus.checkedAt ? ' · ' + formatDateTime(currentStatus.checkedAt, getTimezone()) : ''}</div>
+          <h2>\${esc(data.domain)} \${badges}</h2>
+          <div class="uptime">\${esc(data.uptime)}</div>
+          <div class="period">\${esc(data.period)}</div>
+          <div class="period">\${esc(currentStatus.message || 'No current check result')}\${currentStatus.checkedAt ? ' · ' + esc(formatDateTime(currentStatus.checkedAt, getTimezone())) : ''}</div>
           <div class="stats">
             <div class="stat">
-              <div class="stat-value">\${data.totalChecks.toLocaleString()}</div>
+              <div class="stat-value">\${(Number(data.totalChecks) || 0).toLocaleString()}</div>
               <div class="stat-label">Checks</div>
             </div>
             <div class="stat">
-              <div class="stat-value">\${data.totalFailures}</div>
+              <div class="stat-value">\${esc(data.totalFailures)}</div>
               <div class="stat-label">Failures</div>
             </div>
           </div>
@@ -1093,13 +1118,13 @@ export function getDashboardHTML() {
       container.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--color-text-secondary);">Loading...</div>';
 
       try {
-        const response = await publicFetch(\`/api/failures/\${encodeURIComponent(currentDomain)}/\${date}\`);
+        const response = await publicFetch(\`/api/failures/\${encodeURIComponent(currentDomain)}/\${encodeURIComponent(date)}\`);
         const data = await response.json();
         if (handlePublicAuthError(response, data)) return;
         if (!response.ok) throw new Error(data.error || 'Failed to load failures');
         renderDayFailures(data);
       } catch (error) {
-        container.innerHTML = \`<div style="color: var(--color-error); padding: 16px;">Error: \${error.message}</div>\`;
+        container.innerHTML = \`<div style="color: var(--color-error); padding: 16px;">Error: \${esc(error.message)}</div>\`;
       }
     }
 
@@ -1111,7 +1136,7 @@ export function getDashboardHTML() {
         container.innerHTML = \`
           <div class="day-failures">
             <div class="day-failures-header">
-              <h4>\${data.date}</h4>
+              <h4>\${esc(data.date)}</h4>
               <button class="close-btn" onclick="closeDayFailures()" aria-label="Close selected day">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M6 6l12 12"/>
@@ -1130,19 +1155,19 @@ export function getDashboardHTML() {
 
       let failuresHtml = data.failures.map(f => \`
         <div class="failure">
-          <div class="time">\${formatDateTime(f.timestamp, timezone)}</div>
+          <div class="time">\${esc(formatDateTime(f.timestamp, timezone))}</div>
           <div class="failure-details">
             <div class="failure-detail">
               <strong>Status</strong>
-              <span>\${f.status || 'Timeout'}</span>
+              <span>\${esc(f.status || 'Timeout')}</span>
             </div>
             <div class="failure-detail">
               <strong>Message</strong>
-              <span>\${f.message}</span>
+              <span>\${esc(f.message)}</span>
             </div>
             <div class="failure-detail">
               <strong>Duration</strong>
-              <span>\${f.duration}ms</span>
+              <span>\${esc(f.duration)}ms</span>
             </div>
           </div>
         </div>
@@ -1151,7 +1176,7 @@ export function getDashboardHTML() {
       container.innerHTML = \`
         <div class="day-failures">
           <div class="day-failures-header">
-            <h4>\${data.date} · \${data.failures.length} failures</h4>
+            <h4>\${esc(data.date)} · \${esc(data.failures.length)} failures</h4>
             <button class="close-btn" onclick="closeDayFailures()" aria-label="Close selected day">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M6 6l12 12"/>

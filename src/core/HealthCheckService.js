@@ -1,5 +1,10 @@
 import { getSiteDomain, getSiteTimeout, getSuppression } from "./SiteValidator.js";
 
+// Failure counters must outlive the check interval (and the alert threshold window),
+// otherwise consecutive-failure alerting silently breaks for long intervals.
+const FAILURE_COUNT_TTL_SECONDS = 24 * 60 * 60;
+const MAX_BODY_BYTES = 1024 * 1024;
+
 /**
  * Health check service for monitoring sites
  */
@@ -179,7 +184,7 @@ export class HealthCheckService {
     }
 
     if (site.expectedText || site.expectedRegex) {
-      const text = await response.text();
+      const text = await readResponseText(response, MAX_BODY_BYTES);
 
       if (site.expectedText && !text.includes(site.expectedText)) {
         return {
@@ -239,7 +244,7 @@ export class HealthCheckService {
     const newCount = currentCount + 1;
 
     await this.storage.put(failureCountKey, newCount.toString(), {
-      expirationTtl: 600,
+      expirationTtl: FAILURE_COUNT_TTL_SECONDS,
     });
 
     if (newCount === threshold) {
@@ -323,7 +328,7 @@ export class HealthCheckService {
       const failuresToday = failures.keys.length;
       const uptime =
         checksToday > 0
-          ? (((checksToday - failuresToday) / checksToday) * 100).toFixed(2)
+          ? ((Math.max(0, checksToday - failuresToday) / checksToday) * 100).toFixed(2)
           : "100.00";
 
       const summaryKey = `summary:${domain}:${today}`;
@@ -337,6 +342,45 @@ export class HealthCheckService {
         { expirationTtl: 90 * 24 * 60 * 60 },
       );
     }
+  }
+}
+
+/**
+ * Read a response body with a hard size cap so a huge or unbounded payload
+ * cannot exhaust memory. Falls back to response.text() when the body is not a
+ * stream (e.g. mocked responses).
+ */
+async function readResponseText(response, maxBytes) {
+  const body = response.body;
+
+  if (!body || typeof body.getReader !== "function") {
+    const text = await response.text();
+    return text.length > maxBytes ? text.slice(0, maxBytes) : text;
+  }
+
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      total += value.byteLength;
+      text += decoder.decode(value, { stream: true });
+
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+
+    text += decoder.decode();
+    return text;
+  } finally {
+    reader.releaseLock();
   }
 }
 

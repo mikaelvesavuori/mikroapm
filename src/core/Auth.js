@@ -2,14 +2,61 @@ const defaultRateLimit = {
   maxAttempts: 5,
   windowMs: 60 * 1000,
   lockoutMs: 5 * 60 * 1000,
+  maxEntries: 1000,
 };
+
+/**
+ * Constant-time string comparison that does not leak content and only
+ * depends on the length of the longer input.
+ */
+export function safeEqual(provided, expected) {
+  const a = String(provided ?? "");
+  const b = String(expected ?? "");
+  let diff = a.length === b.length ? 0 : 1;
+  const maxLength = Math.max(a.length, b.length);
+
+  for (let i = 0; i < maxLength; i++) {
+    const aCode = i < a.length ? a.charCodeAt(i) : 0;
+    const bCode = i < b.length ? b.charCodeAt(i) : 0;
+    diff |= aCode ^ bCode;
+  }
+
+  return diff === 0;
+}
 
 export function createAuthRateLimiter(options = {}) {
   const config = { ...defaultRateLimit, ...options };
   const attempts = new Map();
 
+  // Bound memory usage by dropping expired entries (and, as a last resort, the
+  // oldest entries) once the map grows past maxEntries.
+  function prune(now) {
+    if (attempts.size <= config.maxEntries) return;
+
+    for (const [key, state] of attempts) {
+      const windowExpired = state.firstAttemptAt + config.windowMs <= now;
+      const lockExpired = !state.lockedUntil || state.lockedUntil <= now;
+      if (windowExpired && lockExpired) {
+        attempts.delete(key);
+      }
+    }
+
+    while (attempts.size > config.maxEntries) {
+      let oldestKey;
+      let oldestTime = Infinity;
+      for (const [key, state] of attempts) {
+        if (state.firstAttemptAt < oldestTime) {
+          oldestTime = state.firstAttemptAt;
+          oldestKey = key;
+        }
+      }
+      attempts.delete(oldestKey);
+    }
+  }
+
   return {
     check(key, now = Date.now()) {
+      prune(now);
       const state = attempts.get(key);
       if (!state) return null;
 
@@ -25,6 +72,7 @@ export function createAuthRateLimiter(options = {}) {
     },
 
     recordFailure(key, now = Date.now()) {
+      prune(now);
       const state = attempts.get(key);
       const nextState =
         state && state.firstAttemptAt + config.windowMs > now
@@ -76,7 +124,7 @@ export function getAdminAuthResult(request, adminToken, options = {}) {
     };
   }
 
-  if (providedToken !== adminToken) {
+  if (!safeEqual(providedToken, adminToken)) {
     const failureRetryAfter = rateLimiter?.recordFailure(rateLimitKey);
     return {
       ok: false,
@@ -108,7 +156,7 @@ export function getPublicAuthResult(request, publicPassword, options = {}) {
   }
 
   const providedPassword = request.headers.get("x-mikroapm-public-password") || "";
-  if (providedPassword !== publicPassword) {
+  if (!safeEqual(providedPassword, publicPassword)) {
     const failureRetryAfter = rateLimiter?.recordFailure(`public:${rateLimitKey}`);
     return {
       ok: false,
@@ -134,7 +182,12 @@ export function getProvidedToken(request) {
 }
 
 export function adminJsonResponse(result) {
-  const headers = { "Content-Type": "application/json" };
+  const headers = {
+    "Content-Type": "application/json",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+  };
   if (result.retryAfter) headers["Retry-After"] = String(result.retryAfter);
 
   return new Response(JSON.stringify({ error: result.error }), {

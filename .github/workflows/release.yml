@@ -13,12 +13,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: 25
+          node-version: 26
           cache: npm
 
       - name: Install dependencies
@@ -56,7 +56,7 @@ jobs:
         run: npm run release:assets -- "${{ steps.version.outputs.version }}"
 
       - name: Upload GitHub workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mikroapm-release-${{ steps.version.outputs.version }}
           path: release/*.zip
@@ -70,10 +70,6 @@ jobs:
             release/*.zip
             release/SHA256SUMS.txt
 
-      - name: Install Wrangler
-        if: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME != '' }}
-        run: npm install -g wrangler
-
       - name: Upload release assets to Cloudflare R2
         if: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME != '' }}
         env:
@@ -83,9 +79,9 @@ jobs:
 
           for file in release/*.zip; do
             name="$(basename "$file")"
-            wrangler r2 object put "${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}/$name" --file="$file" --jurisdiction=eu --remote
+            npx wrangler r2 object put "${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}/$name" --file="$file" --jurisdiction=eu --remote
           done
 
           if [ -f release/SHA256SUMS.txt ]; then
-            wrangler r2 object put "${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}/${product}_SHA256SUMS.txt" --file="release/SHA256SUMS.txt" --jurisdiction=eu --remote
+            npx wrangler r2 object put "${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}/${product}_SHA256SUMS.txt" --file="release/SHA256SUMS.txt" --jurisdiction=eu --remote
           fi
